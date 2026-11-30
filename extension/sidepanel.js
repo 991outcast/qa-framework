@@ -39,7 +39,7 @@ function setText(el, text, cls) {
 }
 
 async function loadSettings() {
-  settings = await chrome.storage.local.get(['rules', 'provider', 'key', 'key2', 'key3', 'strong', 'strongModel', 'strongTimeout', 'model', 'auto', 'budget', 'photos',
+  settings = await chrome.storage.local.get(['rules', 'provider', 'key', 'key2', 'key3', 'strong', 'strongModel', 'strongTimeout', 'record', 'model', 'auto', 'budget', 'photos',
                                            'photoSize']);
   book = settings.rules ? new RulesBook(settings.rules) : null;
   resolutionsByAttr = book ? buildResolutions(book) : new Map();
@@ -54,6 +54,8 @@ async function loadSettings() {
   $('key2').value = settings.key2 || '';
   $('key3').value = settings.key3 || '';
   $('strong').checked = settings.strong !== false;
+  $('record').checked = settings.record !== false;
+  loadLog().then(logInfo);
   $('strong-model').value = settings.strongModel || '';
   $('strong-model').placeholder = STRONG_GEMINI;
   $('photo-size').value = String(settings.photoSize || 1000);
@@ -127,6 +129,7 @@ function show(t) {
   }
   $('status').textContent = t.title || t.url;
   renderSections(queryOf(t));
+  if (t.card) recordCard(t);                     // журнал: карточка и решение модератора (✓/✗) — по мере кликов
   // на moderation.ozon.ru спрашивать модель сразу — только по карточке товара: список товаров, «Список пуст»,
   // обновление страницы — не задание, запрос впустую тратил бы лимит (по кнопке — можно)
   const notCard = !t.card && /moderation\.ozon\.ru/.test(t.url || '');
@@ -355,6 +358,7 @@ async function ask(t, question = '') {
                      seconds: (performance.now() - started) / 1000,
                      cost: data && data.usage && typeof data.usage.cost === 'number' ? data.usage.cost : null };
     answers.set(key, result);
+    if (isCard) recordCard(t, result);             // журнал: ответ помощника к этой карточке
     const current = question ? $('question').value.trim() === question : task && keyOf(task) === key;
     if (current) render(result);
   } catch (e) {
@@ -428,18 +432,83 @@ $('rules-file').addEventListener('change', async (event) => {
   }
 });
 
+// ---------------- журнал карточек: что было на карточке, что ответил помощник, что решил модератор (✓/✗ и причины,
+// читаются со страницы content.js). Только в этом браузере; «Скачать журнал» — файл для разбора ошибок помощника
+const LOG_MAX = 800;
+let cardLog = null;
+let logTimer = null;
+async function loadLog() {
+  if (!cardLog) {
+    try { cardLog = (await chrome.storage.local.get('cardLog')).cardLog || []; } catch (e) { cardLog = []; }
+  }
+  return cardLog;
+}
+function logInfo() {
+  if (cardLog) $('log-info').textContent = `карточек: ${cardLog.length}`
+    + (cardLog.length ? `, с вашим решением: ${cardLog.filter((e) => e.user && e.user.length).length}` : '');
+}
+async function recordCard(t, result) {
+  if (settings.record === false || !t || !t.card) return;
+  await loadLog();
+  let e = cardLog.find((x) => x.key === t.key);
+  if (!e) {
+    e = { key: t.key, first: new Date().toISOString() };
+    cardLog.push(e);
+    if (cardLog.length > LOG_MAX) cardLog.splice(0, cardLog.length - LOG_MAX);
+  }
+  e.at = new Date().toISOString();
+  e.url = t.url;
+  e.card = t.card;
+  e.user = t.card.attributes.filter((a) => a.decision)
+    .map((a) => ({ attribute: a.title, decision: a.decision, reasons: a.chosen || [] }));
+  if (rich) e.rich = { text: (rich.text || '').slice(0, 4000), images: rich.images || [] };
+  if (result && result.verdicts) {
+    e.helper = { model: result.model, seconds: Math.round(result.seconds * 10) / 10,
+                 list: result.verdicts.list.map(({ attribute, decision, resolution, reason, section }) =>
+                   ({ attribute, decision, resolution, reason, section })),
+                 notes: result.verdicts.notes || [], warnings: result.verdicts.warnings || [],
+                 photos: result.verdicts.photos || [] };
+  }
+  clearTimeout(logTimer);
+  logTimer = setTimeout(() => chrome.storage.local.set({ cardLog }).catch(() => {}), 500);
+  logInfo();
+}
+$('log-export').addEventListener('click', async () => {
+  await loadLog();
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), cards: cardLog }, null, 1)],
+                        { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `moderation-log-${stamp}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+$('log-clear').addEventListener('click', async () => {
+  if (!confirm('Очистить журнал карточек? Скачайте его сначала, если ещё не скачали.')) return;
+  cardLog = [];
+  await chrome.storage.local.set({ cardLog });
+  logInfo();
+});
+
 $('save').addEventListener('click', async () => {
   await chrome.storage.local.set({
     provider: $('provider').value, key: $('key').value.trim(), model: $('model').value.trim(),
     auto: $('auto').checked, budget: Number($('budget').value) || 40000, photos: $('photos').value,
-    key2: $('key2').value.trim(), key3: $('key3').value.trim(), strong: $('strong').checked, strongModel: $('strong-model').value.trim(), photoSize: Number($('photo-size').value) || 1000,
+    key2: $('key2').value.trim(), key3: $('key3').value.trim(), strong: $('strong').checked, record: $('record').checked, strongModel: $('strong-model').value.trim(), photoSize: Number($('photo-size').value) || 1000,
   });
   $('saved').textContent = 'Сохранено';
   setTimeout(() => { $('saved').textContent = ''; }, 1500);
 });
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area === 'local') { await loadSettings(); show(task); return; }
+  if (area === 'local') {
+    // запись журнала карточек — не смена настроек: иначе панель по кругу перерисовывала бы карточку и сбрасывала автоспрос
+    if (Object.keys(changes).every((k) => k === 'cardLog')) return;
+    await loadSettings(); show(task); return;
+  }
   if (area !== 'session') return;
   if (changes['rich:' + tabId]) {
     rich = changes['rich:' + tabId].newValue || null;

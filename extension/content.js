@@ -38,7 +38,15 @@
     const value = valueText(content);
     const oldBox = q(el, '[class*="_textOld_"]');
     const old = oldBox ? valueText(oldBox) : '';
+    // решение модератора — значок у атрибута (✓ — «_approved_», ✗ — «_declined_») и отмеченные причины: только чтение,
+    // для журнала карточек (сравнить ответ помощника с решением человека)
+    const right = q(el, '[class*="_topRight_"]');
+    const decision = right && right.querySelector('[class*="_declined_"]') ? 'отклонить'
+      : right && right.querySelector('[class*="_approved_"]') ? 'принять' : '';
+    const chosen = reasonsBox ? [...reasonsBox.querySelectorAll('label')]
+      .filter((l) => { const i = l.querySelector('input'); return i && i.checked; }).map((l) => text(l)).filter(Boolean) : [];
     return {
+      decision, chosen,
       title, status, value: value.slice(0, 6000), old,
       checkable: !/не проверяется/i.test(status),
       changed: /изменено/i.test(status),
@@ -90,7 +98,9 @@
     const card = readCard();
     const videos = document.querySelectorAll('video').length;
     if (card) {
-      const key = 'card|' + cardKey(card) + '|' + card.attributes.map((a) => a.reasons.join('/')).join('|');
+      // открытые причины и решения модератора (✓/✗, отмеченные причины) — тоже отправить: журнал карточек
+      const key = 'card|' + cardKey(card) + '|'
+        + card.attributes.map((a) => `${a.reasons.join('/')}:${a.decision}:${a.chosen.join('/')}`).join('|');
       if (key !== last) {
         last = key;
         send({ type: 'task', url: location.href, title: card.name || document.title, card, key: cardKey(card),

@@ -181,6 +181,14 @@ def test_content_script_reads_the_moderation_card_without_changing_the_page():
             snapshot = """() => { const d = document.documentElement.cloneNode(true);
                 d.querySelectorAll('script:not([src])').forEach((s) => s.remove());
                 return d.outerHTML; }"""
+            await page.evaluate("""() => {
+                const frames = [...document.querySelectorAll('[class*="_attribute_"][class*="_frame_"]')];
+                const byTitle = (t) => frames.find((f) => f.querySelector('[class*="_topLeft_"]').innerText.trim() === t);
+                const mark = (t, cls) => { const r = byTitle(t).querySelector('[class*="_topRight_"]');
+                    const s = document.createElement('span'); s.className = cls; r.append(s); };
+                mark('Бренд', '_approved_t1'); mark('Изображение', '_declined_t2');
+                const box = byTitle('Изображение').querySelector('[class*="_declinesPick_"] input'); if (box) box.checked = true;
+            }""")
             before = await page.evaluate(snapshot)
             await page.evaluate(RUNTIME_STUB)
             await page.add_script_tag(path=str(EXT / "content.js"))
@@ -207,6 +215,8 @@ def test_content_script_reads_the_moderation_card_without_changing_the_page():
     assert "Причины отклонения" not in image["value"]                    # список причин — отдельно
     assert len(attrs["Изображения"]["images"]) == 2 and attrs["Озон.Видео"]["video"]
     assert marks == [True, "undefined"]            # DOM не тронут, слушателя подсказок нет
+    assert attrs["Бренд"]["decision"] == "принять" and attrs["Изображение"]["decision"] == "отклонить"
+    assert len(attrs["Изображение"]["chosen"]) == 1 and attrs["Аннотация"]["decision"] == ""
     assert video == [True, 0]
 
 
@@ -604,6 +614,52 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["sellerAd"] == [False] and out["foreign"] == [True]
     assert out["old"] == 0 and out["book"] == 0
     assert out["final"] == ["Общие недочеты: отклонить"]
+
+
+def test_card_log_keeps_card_helper_answer_and_moderator_decision():
+    """Журнал карточек: панель сохраняет карточку, ответ помощника и решение модератора (✓/✗ и причины, их читает
+    content.js) — в chrome.storage.local, для «Скачать журнал»."""
+    card = {"name": "Тестовая кружка", "seller": "Пример", "category": "Кружка", "group": "Посуда", "badges": [],
+            "attributes": [dict(_attr("Бренд", "Нет бренда"), decision="принять", chosen=[]),
+                           dict(_attr("Общие недочеты", "Категория: Кружка"), decision="отклонить",
+                                chosen=["Информация в карточке нарушает принципы честной конкуренции"])]}
+    local = {"rules": _data(), "provider": "gemini", "key": "main-key-not-real", "auto": True, "photos": "none"}
+    session = {"task:1": {"type": "task", "tabId": 1, "key": "card-log", "title": card["name"], "card": card,
+                          "url": "https://moderation.ozon.ru/", "text": "", "videos": 0}}
+    answer = {"photos": [], "attributes": [{"name": "Бренд", "decision": "принять"},
+                                           {"name": "Общие недочеты", "decision": "принять"}]}
+
+    async def scenario():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(**launch_options())
+            page = await browser.new_page()
+            await page.add_init_script(CHROME_STUB % {"access": "true", "local": json.dumps(local, ensure_ascii=False),
+                                                      "session": json.dumps(session, ensure_ascii=False)})
+            cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*",
+                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS"}
+
+            async def model(route):
+                if route.request.method == "OPTIONS":
+                    await route.fulfill(status=204, headers=cors)
+                    return
+                await route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(
+                    {"choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}]}, ensure_ascii=False))
+
+            await page.route("https://generativelanguage.googleapis.com/**", model)
+            await page.goto((EXT / "sidepanel.html").as_uri())
+            await page.wait_for_function("document.querySelectorAll('.verdict').length === 2")
+            await page.wait_for_timeout(900)                      # запись журнала — через полсекунды
+            log = await page.evaluate("chrome.storage.local.get('cardLog').then((x) => x.cardLog)")
+            info = await page.text_content("#log-info")         # «Настройки» свёрнуты — текст напрямую
+            await browser.close()
+            return log, info
+
+    log, info = run(scenario())
+    assert len(log) == 1 and log[0]["key"] == "card-log" and log[0]["card"]["name"] == "Тестовая кружка"
+    assert log[0]["user"][1] == {"attribute": "Общие недочеты", "decision": "отклонить",
+                                 "reasons": ["Информация в карточке нарушает принципы честной конкуренции"]}
+    assert [v["decision"] for v in log[0]["helper"]["list"]] == ["принять", "принять"]
+    assert "карточек: 1" in info and "с вашим решением: 1" in info
 
 
 def test_no_model_request_on_moderation_page_without_card():

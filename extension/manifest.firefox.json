@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Помощник модератора",
-  "version": "2.1",
+  "version": "2.2",
   "description": "Читает карточку по атрибутам вместе с фото, сверяет со справочником правил и показывает решение по каждому атрибуту в боковой панели. Страницу не меняет, ничего не нажимает, видео не трогает.",
   "permissions": [
-    "storage"
+    "storage",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "https://moderation.ozon.ru/*",

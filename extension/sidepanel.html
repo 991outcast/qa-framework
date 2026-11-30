@@ -82,6 +82,14 @@
     </label>
     <button id="save" type="button">Сохранить</button>
     <span id="saved" class="muted"></span>
+    <h3>Журнал карточек</h3>
+    <label class="row"><input id="record" type="checkbox"> Записывать карточки: содержимое, ответ помощника и ваше решение
+      (✓/✗ и причины) — для разбора ошибок. Хранится только в этом браузере.</label>
+    <div class="row">
+      <button id="log-export" type="button">Скачать журнал</button>
+      <button id="log-clear" type="button">Очистить</button>
+      <span id="log-info" class="muted"></span>
+    </div>
   </details>
 
   <script src="rules.js"></script>
