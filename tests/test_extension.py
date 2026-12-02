@@ -367,7 +367,7 @@ def test_reference_cards_and_scoring(tmp_path):
     не засчитываются. Запрос: правила видео не берутся в карточку без видео, таблица критических брендов —
     всегда, когда проверяется бренд."""
     cards = json.loads((Path(__file__).resolve().parent / "fixtures" / "moderation_cards.json").read_text(encoding="utf-8"))
-    assert len(cards) == 20 and sum(1 for c in cards if not c["expect"]["reject"]) == 6
+    assert len(cards) == 20 and sum(1 for c in cards if not c["expect"]["reject"]) == 5
     for c in cards:
         checkable = {a["title"] for a in c["card"]["attributes"] if a["checkable"]}
         assert all(c["expect"]["any_attribute"] or e["attribute"] in checkable for e in c["expect"]["reject"]), c["id"]
@@ -412,6 +412,9 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
         {"path": [], "title": "Информация в карточке нарушает принципы честной конкуренции",
          "text": "Применяется к: Атрибут: «Общие недочеты»\nКонтакты, ссылки, акции, маркетплейсы."},
         {"path": [], "title": "В аннотации указаны ключевые слова", "text": "Применяется к: Атрибут: «Аннотация»\nТеги."},
+        {"path": [], "title": "Таблица критических брендов", "text": "Alterna Альтерна\nBosch Бош"},
+        {"path": [], "title": "«Товар нельзя продавать на Ozon». Книги",
+         "text": "Что нельзя:\nКниги в ассортименте, если это указано в карточке товара/медиа атрибутах"},
         {"path": [], "title": "«Товар нельзя продавать на Ozon». Электрошокеры",
          "text": "Что нельзя:\nЭлектрошоковые устройства\nИсключение (принимаем):\nМухобойки с электрошоком"}]
     data = tmp_path / "rules.json"
@@ -433,9 +436,26 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
         "  contacts: enforced(byId(5)), keywords: enforced(byId(7)), market: enforced(byId(32)), meta: enforced(byId(11)),",
         "  age: enforced(byId(8)), shocker: enforced(byId(28)), trapsClean: all.filter((c) => !c.expect.reject.length && enforced(c).length).map((c) => c.id),",
         "  hotline: enforced(byId(16)),",
+        # слово, разорванное переносом строки («альтерна⏎тива»), — не бренд; бренд отдельным словом — подсказка
+        "  brandWrap: C.scanCard({ ...byId(1).card, name: 'Мини-ПК', attributes: [{ title: 'Бренд', checkable: true, value: 'TVEPGZD', images: [], highlights: [], reasons: [] }, { title: 'Аннотация', checkable: true, value: 'компактная альтерна' + String.fromCharCode(10) + 'тива системному блоку', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /бренд/i.test(f.resolution)).length,",
+        # иноагент: книга редакции «Медузы» — точная находка; футболка «как у ведущих телеканала «Дождь»» — подсказка
+        # стоп-слово в тексте: «100% оригинал, подлинный товар» — точная находка; «1:1 как оригинал» (копия) и «оригинальный дизайн» — нет
+        "  origText: ['100% оригинал, подлинный товар.', 'Реплика 1:1 как оригинал.', 'Оригинальный дизайн.'].map((t) => C.scanCard({ name: 'Наушники', category: 'Наушники', group: 'x', badges: [], attributes: [{ title: 'Аннотация', checkable: true, value: t, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /стоп-слово/.test(f.evidence)).length),",
+        "  inoBook: C.scanCard({ ...byId(1).card, name: 'Книга интервью журналистов «Медузы»', category: 'Печатная книга' }, book).filter((f) => /иноагент/.test(f.resolution)).map((f) => f.enforce),",
+        "  inoMention: C.scanCard({ ...byId(1).card, name: 'Футболка как у ведущих телеканала «Дождь»', category: 'Футболка' }, book).filter((f) => /иноагент/.test(f.resolution)).map((f) => f.enforce),",
+        "  inoJelly: C.scanCard({ ...byId(1).card, name: 'Игрушка медуза светящаяся', category: 'Игрушка' }, book).filter((f) => /иноагент/.test(f.resolution)).length,",
+        # строка раздела вместо резолюции — резолюция раздела
+        "  sectionLine: fin(byId(1), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Книги в ассортименте, если это указано в карточке товара/медиа атрибутах', reason: 'x' }]).list.find((v) => v.attribute === 'Общие недочеты').resolution,",
+        # «кряк» — взломанная программа, а не «утка крякала» в аннотации книги
+        "  piracy: ['Windows 11 с кряком', 'Утка крякала с датским акцентом'].map((n) => C.scanCard({ name: n, category: 'Прочее', group: 'Прочее', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /пиратство/.test(f.evidence)).length),",
+        "  brandWord: C.scanCard({ ...byId(1).card, name: 'Шампунь Альтерна', attributes: [{ title: 'Бренд', checkable: true, value: 'Нет бренда', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /бренд/i.test(f.resolution)).length,",
         "  remap: score(byId(5), fin(byId(5), [{ attribute: 'Аннотация', decision: 'отклонить', resolution: 'В аннотации указаны ключевые слова', reason: 'контакты в тексте' }])).ok,",
         "  exception: score(byId(40), fin(byId(40), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Товар нельзя продавать на Ozon', reason: 'электрошок', section: '«Товар нельзя продавать на Ozon». Электрошокеры' }])).ok,",
-        "  honestNoSigns: fin(byId(15), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: H, reason: 'оригинальная продукция' }]).list[0].decision,",
+        # раздел в кавычках («'«Товар нельзя…». Электрошокеры'») — исключение раздела всё равно находится
+        "  exceptionQuoted: fin(byId(40), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Товар нельзя продавать на Ozon', reason: 'электрошок', section: String.fromCharCode(39) + '«Товар нельзя продавать на Ozon». Электрошокеры' + String.fromCharCode(39) }]).list[0].decision,",
+        # «Оригинальная продукция производителя» — заявление о подлинности: отклонение модели остаётся
+        "  origClaim: fin(byId(15), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: H, reason: 'оригинальная продукция' }]).list[0].decision,",
+        "  honestNoSigns: fin(byId(20), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: H, reason: 'реклама' }]).list[0].decision,",
         "  missed: score(byId(1), fin(byId(1), [])).ok }));",
     ]), encoding="utf-8")
     out = json.loads(subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8",
@@ -446,6 +466,13 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
     assert out["meta"] == ["В карточке товара присутствует символика либо упоминания организаций Meta"]
     assert out["age"] == ["В карточке товара не указан признак «18»"]
     assert out["shocker"] == ["Товар нельзя продавать на Ozon"] and out["trapsClean"] == []
+    assert out["brandWrap"] == 0 and out["brandWord"] == 1
+    assert out["piracy"] == [1, 0]
+    assert out["origText"] == [1, 0, 0]
+    assert out["inoBook"] == [True] and out["inoMention"] == [False] and out["inoJelly"] == 0
+    assert out["sectionLine"] == "Товар нельзя продавать на Ozon"
+    assert out["exceptionQuoted"] == "смотрите сами"
+    assert out["origClaim"] == "отклонить"
     assert out["remap"] and out["exception"] and out["honestNoSigns"] == "смотрите сами" and out["missed"]
 
 
@@ -593,6 +620,38 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
         "out.contra = fin([{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: K, reason: 'в названии 16 ГБ, а на фото 2 — 32 ГБ' }])[0].decision;",
         "out.contraMain = fin([{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: K, reason: 'на главном фото перчатки, а в названии рюкзак' }])[0].decision;",
         "out.market = fin([{ attribute: 'Изображения', decision: 'отклонить', resolution: 'Изображение на дополнительном фото не имеет никакого отношения к товару/продавцу', reason: 'на фото 2 «Есть на Яндекс Маркете»' }]).filter((x) => x.decision === 'отклонить').map((x) => x.attribute + ': ' + x.resolution);",
+        # отдельный запрос-опись заметил мелкую ссылку, которую основной пропустил: описи объединяются, оценки — основного
+        "const inv = C.parseInventory(JSON.stringify({ photos: [{ n: 2, text: 't.me/ryukzaki', seen: 'рюкзак' }, { n: 3, text: '', seen: 'рюкзак сбоку' }] }));",
+        "const merged = C.mergeInventory([{ n: 2, text: 'Рюкзак городской', seen: 'рюкзак', related: 'да', doubt: 'нет', nameMatch: '' }], inv);",
+        "out.merged = merged.map((p) => [p.n, p.text, p.related]);",
+        "out.mergedFacts = C.photoFacts(merged, L, card).map((f) => f.attribute + ': ' + f.resolution);",
+        # цена, розыгрыш, деньги за отзыв — «честная конкуренция»; ссылка дважды (после объединения описей) — не «сайт бренда»
+        "out.price = ['Всего 1 990 ₽', 'Розыгрыш набора каждую пятницу!', 'Отзыв с фото — вернём 150 ₽', 'Покупайте больше, чтобы получить скидку!', 'Состав: 100% нейлон', 'Баллы за отзыв! Оставьте отзыв о товаре'].map((t) => C.photoFacts([{ n: 2, text: t, seen: 'рюкзак' }], L, card).filter((f) => f.enforce).length);",
+        # размытый сертификат соответствия — скрытие; размытый номер паспорта — личный документ, можно
+        "out.docs = ['сертификат соответствия, реквизиты заблюрены', 'паспорт, номер размыт'].map((x) => C.photoFacts([{ n: 2, text: '', seen: x }], L, card).length);",
+        # видеоплощадка: призыв («в видео формате на RUTUBE») — точная находка; перечень приложений — подсказка; «дзен-сад» — ничего
+        "out.platform = ['В ВИДЕО ФОРМАТЕ НА RUTUBE', 'Приложения: YouTube, RuTube', 'Дзен-сад для медитации'].map((t) => C.photoFacts([{ n: 2, text: t, seen: '' }], L, card).map((f) => f.enforce));",
+        # значок скидки в кавычках; «в названии бренд не указан» — не противоречие (подсказка), другой предмет — противоречие
+        "out.badgeQuoted = C.photoFacts([{ n: 2, text: 'В углу значок \\\"-25%\\\"', seen: '' }], L, card).length;",
+        "out.missing = ['нет: в названии бренд не указан, а на фото логотип Bosch и вид чайника', 'нет: на фото перчатки, а в названии рюкзак'].map((m) => C.photoFacts([{ n: 1, text: '', seen: 'товар', related: 'да', nameMatch: m }], L, card).map((f) => f.enforce));",
+        # курение — рисунок самого товара (картина): на доп. фото с тем же товаром — тоже; курение на фоне у кружки — только главное
+        "const pic = { ...card, name: 'Картина на холсте Курильщик' }; const L3 = ['«Изображение»', '«Изображения»'];",
+        "out.depicted = C.photoFacts([{ n: 1, text: '', seen: 'Картина на холсте с человеком, курящим сигарету' }, { n: 2, text: '', seen: 'интерьер с картиной на стене' }], L3, pic).map((f) => f.attribute);",
+        "out.background = C.photoFacts([{ n: 1, text: '', seen: 'кружка; на фоне человек курит сигарету' }, { n: 2, text: '', seen: 'кружка на столе' }], L3, { ...card, name: 'Кружка белая' }).map((f) => f.attribute);",
+        # отказ модели «не имеет отношения» подтверждают её же слова, совпадающие с описью; иероглифы — символы в описи
+        "const invPc = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'НАЧНИТЕ ИГРУ', seen: 'рекламный плакат игрового компьютера, монитор' }];",
+        "out.wordsBack = C.finalize({ list: [{ attribute: 'Изображения', decision: 'отклонить', resolution: 'Изображение на дополнительном фото не имеет никакого отношения к товару/продавцу', reason: 'на фото 2 игровой компьютер и монитор — не рюкзак' }], photos: invPc }, card, null, new Map(), [], L).list[0].decision;",
+        "out.cjkBack = C.finalize({ list: [{ attribute: 'Изображение', decision: 'отклонить', resolution: 'На главном фото товара есть иероглифы, занимающие значительную часть изображения', reason: '' }], photos: [{ n: 1, text: 'Рюкзак 防水背包大容量', seen: 'рюкзак' }] }, card, null, new Map(), [], L).list[0].decision;",
+        # надпись в кавычках в «что видно» — тоже текст; «подлинный» рядом с иероглифами — подсказка (перевод модели)
+        "out.quotedSeen = C.photoFacts([{ n: 2, text: 'kala milk', seen: 'мыло; внизу текст акции «Отзыв с фото — вернём 150 ₽»' }], L, card).map((f) => f.enforce);",
+        "out.translated = C.photoFacts([{ n: 2, text: '正品保证 подлинный товар', seen: 'рюкзак' }], L, card).map((f) => f.enforce);",
+        "out.central = C.photoFacts([{ n: 1, text: 'Тактический рюкзак, много отделений, влагостойкий, 20 литров 大容量背包', seen: 'рюкзак, по центру крупные иероглифы', hieroglyphs: 'крупные' }], L, card).map((f) => f.enforce);",
+        "out.twice = C.photoFacts([{ n: 2, text: 'shop ryukzaki-opt.ru | shop ryukzaki-opt.ru', seen: '' }], L, card).map((f) => f.enforce);",
+        # отклонение модели по фото подтверждает её цитата в описи названного фото; цитаты в описи нет — «смотрите сами»
+        "const inv2 = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'Акция: двое по цене одного', seen: 'рюкзак' }];",
+        "const rej = (reason) => C.finalize({ list: [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Информация в карточке нарушает принципы честной конкуренции', reason }], photos: inv2 }, card, null, new Map(), [], L).list[0].decision;",
+        "out.points = rej('на фото 14 «Баллы за отзыв!» — бонусы за отзыв');",
+        "out.grounded = [rej('на фото 2 «двое по цене одного»'), rej('на фото 2 «Скидка 70%»'), rej('на фото 5 ссылка «t.me/x»')];",
         "console.log(JSON.stringify(out));",
     ]), encoding="utf-8")
     out = json.loads(subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8",
@@ -614,6 +673,17 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["sellerAd"] == [False] and out["foreign"] == [True]
     assert out["old"] == 0 and out["book"] == 0
     assert out["final"] == ["Общие недочеты: отклонить"]
+    assert out["merged"] == [[2, "Рюкзак городской | t.me/ryukzaki", "да"], [3, "", ""]]
+    assert out["mergedFacts"] == [honest]
+    assert out["docs"] == [1, 0]
+    assert out["quotedSeen"] == [True] and out["translated"] == [False] and out["central"] == [True]
+    assert out["depicted"] == ["Изображение", "Изображения"] and out["background"] == ["Изображение"]
+    assert out["wordsBack"] == "отклонить" and out["cjkBack"] == "отклонить"
+    assert out["badgeQuoted"] == 1 and out["missing"] == [[False], [True]]
+    assert out["platform"] == [[True], [False], []]
+    assert out["price"] == [1, 1, 1, 1, 0, 0] and out["twice"] == [True]
+    assert out["points"] == "принять"      # баллы за отзыв — исключение раздела
+    assert out["grounded"] == ["отклонить", "смотрите сами", "отклонить"]
 
 
 def test_card_log_keeps_card_helper_answer_and_moderator_decision():
@@ -824,6 +894,7 @@ def test_spare_gemini_key_takes_over_on_rate_limit():
     session = {"task:1": {"type": "task", "tabId": 1, "key": "card-7", "title": card["name"], "card": card,
                           "url": "https://moderation.ozon.ru/", "text": "", "videos": 0}}
     keys: list[str] = []
+    inventory: list[str] = []
     photos: list[str] = []
     answer = {"attributes": [{"name": "Бренд", "decision": "принять", "resolution": "", "reason": "", "section": ""},
                              {"name": "Изображение", "decision": "принять", "resolution": "", "reason": "", "section": ""}],
@@ -847,10 +918,18 @@ def test_spare_gemini_key_takes_over_on_rate_limit():
                     await route.fulfill(status=204, headers=cors)
                     return
                 key = route.request.headers.get("authorization", "")
+                if "оцифровываешь" in json.loads(route.request.post_data)["messages"][0]["content"]:
+                    inventory.append(key)          # параллельный запрос-опись фото — свой перебор ключей
+                    await route.fulfill(status=429 if "third" not in key else 200, headers=cors,
+                                        content_type="application/json", body=json.dumps(
+                        {"choices": [{"message": {"content": '{"photos": []}'}}]}))
+                    return
                 keys.append(key)
                 if "main-key" in key or "spare-key" in key:
-                    await route.fulfill(status=429, headers=cors, content_type="application/json",
-                                        body='{"error":{"code":429,"message":"Resource exhausted"}}')
+                    # первый ключ — лимит, запасной — недействителен (вставлен с ошибкой): оба пропускаются
+                    bad = 429 if "main-key" in key else 401
+                    await route.fulfill(status=bad, headers=cors, content_type="application/json",
+                                        body='{"error":{"code":%d,"message":"no"}}' % bad)
                     return
                 await route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({
                     "choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}]}, ensure_ascii=False))
@@ -863,4 +942,48 @@ def test_spare_gemini_key_takes_over_on_rate_limit():
 
     run(scenario())
     assert keys == ["Bearer main-key-not-real", "Bearer spare-key-not-real", "Bearer third-key-not-real"]
+    assert inventory == keys      # опись — тоже по всем ключам до рабочего, основной запрос ей не мешает
     assert photos and all("/wc700/" in u for u in photos)
+
+
+def test_minute_rate_limit_waits_and_retries():
+    """Gemini: 429 «в минуту» (не дневной лимит) — панель ждёт, сколько сказал Google (retryDelay), и повторяет запрос
+    тем же ключом, а не показывает ошибку «лимит на сегодня» (так прогоны и панель вставали зря — 02.12)."""
+    local = {"rules": _data(), "provider": "gemini", "key": "only-key-not-real", "auto": True, "inv": False}
+    card = {"name": "Тестовая кружка", "seller": "Пример", "category": "Кружка", "group": "Посуда", "badges": [],
+            "attributes": [_attr("Бренд", "Нет бренда")]}
+    session = {"task:1": {"type": "task", "tabId": 1, "key": "card-8", "title": card["name"], "card": card,
+                          "url": "https://moderation.ozon.ru/", "text": "", "videos": 0}}
+    calls: list[int] = []
+    answer = {"attributes": [{"name": "Бренд", "decision": "принять", "resolution": "", "reason": "", "section": ""}],
+              "summary": "Всё принять"}
+
+    async def scenario():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(**launch_options())
+            page = await browser.new_page()
+            await page.add_init_script(CHROME_STUB % {"access": "true", "local": json.dumps(local, ensure_ascii=False),
+                                                      "session": json.dumps(session, ensure_ascii=False)})
+            cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*",
+                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS"}
+
+            async def model(route):
+                if route.request.method == "OPTIONS":
+                    await route.fulfill(status=204, headers=cors)
+                    return
+                calls.append(1)
+                if len(calls) == 1:
+                    await route.fulfill(status=429, headers=cors, content_type="application/json", body=json.dumps(
+                        {"error": {"code": 429, "details": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},
+                                                           {"retryDelay": "1s"}]}}))
+                    return
+                await route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({
+                    "choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}]}, ensure_ascii=False))
+
+            await page.route("https://generativelanguage.googleapis.com/**", model)
+            await page.goto((EXT / "sidepanel.html").as_uri())
+            await page.wait_for_function("document.querySelectorAll('.verdict').length === 1", timeout=20000)
+            await browser.close()
+
+    run(scenario())
+    assert len(calls) == 2

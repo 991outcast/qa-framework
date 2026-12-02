@@ -39,7 +39,7 @@ function setText(el, text, cls) {
 }
 
 async function loadSettings() {
-  settings = await chrome.storage.local.get(['rules', 'provider', 'key', 'key2', 'key3', 'strong', 'strongModel', 'strongTimeout', 'record', 'model', 'auto', 'budget', 'photos',
+  settings = await chrome.storage.local.get(['rules', 'provider', 'key', 'key2', 'key3', 'strong', 'inv', 'strongModel', 'strongTimeout', 'record', 'model', 'auto', 'budget', 'photos',
                                            'photoSize']);
   book = settings.rules ? new RulesBook(settings.rules) : null;
   resolutionsByAttr = book ? buildResolutions(book) : new Map();
@@ -54,6 +54,7 @@ async function loadSettings() {
   $('key2').value = settings.key2 || '';
   $('key3').value = settings.key3 || '';
   $('strong').checked = settings.strong !== false;
+  $('inv').checked = settings.inv !== false;
   $('record').checked = settings.record !== false;
   loadLog().then(logInfo);
   $('strong-model').value = settings.strongModel || '';
@@ -184,24 +185,42 @@ async function post(body, provider, opts = {}) {
   if (keyIndex >= keys.length) keyIndex = 0;
   const signal = opts.timeout && AbortSignal.any && AbortSignal.timeout
     ? AbortSignal.any([controller.signal, AbortSignal.timeout(opts.timeout)]) : controller.signal;
+  // свой номер ключа у каждого запроса: запрос-опись идёт параллельно основному, общий счётчик они сбивали бы
+  // друг другу (оба пропустили бы рабочий ключ); удачный ключ запоминается для следующих запросов
+  let k = keyIndex;
   const once = () => fetch(API[provider], {
     method: 'POST', signal,
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + keys[keyIndex],
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + keys[k],
                ...(provider === 'openrouter' ? { 'X-Title': 'Moderation helper' } : {}) },
     body: JSON.stringify(body),
   });
   // связь рвётся («Failed to fetch», 5xx у поставщика модели) — ещё попытка через 2 с, потом ошибка в панели
   try {
-    const res = await once();
-    if (res.status === 429 && keys.length > 1) {
-      // лимит ключа — сразу со следующим запасным, по кругу, каждый ключ по разу
+    let res = await once();
+    // лимит ключа (429) или ключ не подходит (401/403: удалён, вставлен с ошибкой) — сразу со следующим, по кругу, каждый
+    // ключ по разу; запоминается только рабочий ключ (иначе после одного плохого запасного все запросы шли бы на него)
+    const bad = (r) => [429, 401, 403].includes(r.status);
+    if (bad(res) && keys.length > 1) {
       let next = res;
-      for (let n = 1; n < keys.length && next.status === 429; n++) {
-        keyIndex = (keyIndex + 1) % keys.length;
+      for (let n = 1; n < keys.length && bad(next); n++) {
+        k = (k + 1) % keys.length;
         next = await once();
       }
-      return next;
+      if (!bad(next)) keyIndex = k;
+      res = next;
     }
+    // 429 — минутный лимит (15 запросов в минуту), а не дневной: подождать, сколько сказал Google (до 30 с), и повторить
+    // один раз; дневной («PerDay») — сразу ошибка «лимит на сегодня»
+    if (res.status === 429 && !opts.strong) {
+      const err = await res.clone().text().catch(() => '');
+      if (!/PerDay/i.test(err)) {
+        const delay = Math.min(30, Number((err.match(/"retryDelay":\s*"(\d+)/) || [])[1] || 15));
+        $('answer').textContent = `Лимит запросов в минуту — жду ${delay} с…`;
+        await new Promise((ok) => setTimeout(ok, delay * 1000));
+        return once();
+      }
+    }
+    if (bad(res)) return res;
     if (res.status === 503 && !opts.strong) {       // Gemini «high demand» — перегрузка: ещё две попытки
       for (const wait of [5000, 10000]) {
         await new Promise((ok) => setTimeout(ok, wait));
@@ -261,18 +280,31 @@ async function ask(t, question = '') {
     let body;
     let photos = [];
     let facts = [];
+    let invAsk = Promise.resolve([]);
     if (t.card && !question) {
       photos = cardPhotos(t.card);
       facts = scanCard(t.card, book);            // точные находки скрипта — до модели
       const content = [{ type: 'text', text: book.excerpts(queryOf(t), budget, excerptSkip(t.card), excerptPin(t.card))
         + '\n\n' + cardText(t.card, photos, resolutionsByAttr, rich) + factsText(facts) }];
       const loaded = await Promise.all(photos.map((p) => toDataUrl(p.url).catch(() => null)));
+      const invContent = [{ type: 'text', text: invIntro(t.card) }];
       loaded.forEach((url, i) => {
-        content.push({ type: 'text', text: `ФОТО ${i + 1} — ${photos[i].label}` + (url ? '' : ' (не загрузилось)') });
-        if (url) content.push({ type: 'image_url', image_url: { url } });
+        for (const c of [content, invContent]) {
+          c.push({ type: 'text', text: `ФОТО ${i + 1} — ${photos[i].label}` + (url ? '' : ' (не загрузилось)') });
+          if (url) c.push({ type: 'image_url', image_url: { url } });
+        }
       });
       body = { model, temperature: 0, max_tokens: 6000, response_format: { type: 'json_object' },
                messages: [{ role: 'system', content: CARD_PROMPT }, { role: 'user', content }] };
+      // «глаза»: параллельно — запрос только с фото и задачей описать их (без правил модель видит мелкое лучше);
+      // описи объединяются, нарушения на фото по ним решает скрипт. Только Gemini — бесплатно; не ответил — без него
+      if (provider === 'gemini' && settings.inv !== false && loaded.some(Boolean)) {
+        const invBody = { model, temperature: 0, max_tokens: 4000, response_format: { type: 'json_object' },
+                          messages: [{ role: 'system', content: INV_PROMPT }, { role: 'user', content: invContent }] };
+        invAsk = post(invBody, provider)
+          .then(async (r) => (r.ok ? parseInventory(((await r.json()).choices || [{}])[0].message?.content || '') : []))
+          .catch(() => []);
+      }
     } else {
       const card = (question || t.text).slice(0, CARD_CHARS);
       body = { model, temperature: 0, max_tokens: 2000,
@@ -309,7 +341,9 @@ async function ask(t, question = '') {
       }
     }
     const labels = photos.map((p) => p.label);
-    let parsed = isCard ? parsedOf(content) : null;
+    const inv = await invAsk;
+    const withInv = (p) => (p ? { ...p, photos: mergeInventory(p.photos, inv) } : p);
+    let parsed = isCard ? withInv(parsedOf(content)) : null;
     let verdicts = parsed ? finalize(parsed, t.card, book, resolutionsByAttr, facts, labels) : null;
     // второе мнение: основная модель сомневается по фото, ответила «смотрите сами» не по видео или не ответила —
     // тот же запрос сильной модели (Gemini 3.8 Flash), её решение после скрипта — итоговое
@@ -329,7 +363,7 @@ async function ask(t, question = '') {
         }
         if (r2.ok) {
           const d2 = await r2.json();
-          const p2 = parsedOf(readOf(d2));
+          const p2 = withInv(parsedOf(readOf(d2)));
           if (p2) {
             const v2 = finalize(p2, t.card, book, resolutionsByAttr, facts, labels);
             second = { model: strongModel, why, changed: rejectDiff(verdicts, v2) };
@@ -344,7 +378,7 @@ async function ask(t, question = '') {
     }
     if (isCard && !verdicts) {
       // не ответила ни одна модель — только точные находки скрипта, с явным предупреждением
-      verdicts = finalize({ list: [], photos: [] }, t.card, book, resolutionsByAttr, facts, labels);
+      verdicts = finalize({ list: [], photos: inv }, t.card, book, resolutionsByAttr, facts, labels);
       verdicts.warnings.unshift('МОДЕЛЬ НЕ ОТВЕТИЛА' + (errText ? ` (${errText.slice(0, 80)})` : '')
         + ' — показаны только точные находки скрипта, остальные атрибуты проверьте сами по разделам справочника');
     }
@@ -497,7 +531,7 @@ $('save').addEventListener('click', async () => {
   await chrome.storage.local.set({
     provider: $('provider').value, key: $('key').value.trim(), model: $('model').value.trim(),
     auto: $('auto').checked, budget: Number($('budget').value) || 40000, photos: $('photos').value,
-    key2: $('key2').value.trim(), key3: $('key3').value.trim(), strong: $('strong').checked, record: $('record').checked, strongModel: $('strong-model').value.trim(), photoSize: Number($('photo-size').value) || 1000,
+    key2: $('key2').value.trim(), key3: $('key3').value.trim(), strong: $('strong').checked, inv: $('inv').checked, record: $('record').checked, strongModel: $('strong-model').value.trim(), photoSize: Number($('photo-size').value) || 1000,
   });
   $('saved').textContent = 'Сохранено';
   setTimeout(() => { $('saved').textContent = ''; }, 1500);

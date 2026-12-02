@@ -93,10 +93,13 @@ async function ask(item, book, resolutions, opts) {
   const text = book.excerpts(C.cardQuery(item.card, null), opts.budget, C.excerptSkip(item.card), C.excerptPin(item.card)) + '\n\n'
     + C.cardText(item.card, photos, resolutions, null) + C.factsText(facts);
   const content = [{ type: 'text', text }];
+  const invContent = [{ type: 'text', text: C.invIntro(item.card) }];
   for (const [i, p] of photos.entries()) {
     const url = await photoData(p.src, opts.baseDir).catch(() => null);
-    content.push({ type: 'text', text: `ФОТО ${i + 1} — ${p.label}` + (url ? '' : ' (не загрузилось)') });
-    if (url) content.push({ type: 'image_url', image_url: { url } });
+    for (const c of [content, invContent]) {
+      c.push({ type: 'text', text: `ФОТО ${i + 1} — ${p.label}` + (url ? '' : ' (не загрузилось)') });
+      if (url) c.push({ type: 'image_url', image_url: { url } });
+    }
   }
   const body = { model: opts.model, temperature: 0, max_tokens: 6000, response_format: { type: 'json_object' },
                  messages: [{ role: 'system', content: C.CARD_PROMPT }, { role: 'user', content }] };
@@ -105,15 +108,32 @@ async function ask(item, book, resolutions, opts) {
     body.reasoning = { effort: process.env.EVAL_REASONING || 'minimal' };   // как в панели; low — модель «думает»
   }
   // связь с сервисом рвётся («fetch failed», 5xx) — повторить, с паузой 2, 4, 8 с
-  const post = async () => {
+  const post = async (b = body) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        const r = await request(opts.url, JSON.stringify(body),
+        const r = await request(opts.url, JSON.stringify(b),
           { 'Content-Type': 'application/json', Authorization: 'Bearer ' + opts.keys[opts.keyIndex] });
         // лимит ключа (429): есть запасной — сразу на него, иначе подождать (минутный лимит)
-        if (r.status === 429 && attempt < 3) {
-          if (opts.keys.length > 1) { opts.keyIndex = (opts.keyIndex + 1) % opts.keys.length; continue; }
-          await new Promise((ok) => setTimeout(ok, 30000)); continue;
+        // ключ не подходит (401/403) — как в панели: на следующий ключ
+        if ([401, 403].includes(r.status) && opts.keys.length > 1 && attempt < opts.keys.length) {
+          opts.keyIndex = (opts.keyIndex + 1) % opts.keys.length; continue;
+        }
+        // 429 бывает двух видов: минутный лимит (15 запросов в минуту — с описью фото у карточки два запроса) — подождать
+        // сколько сказал Google (retryDelay) и повторить; дневной («PerDay») — ключ на сегодня выбыл, следующий ключ; все
+        // ключи выбыли — 429 наверх, прогон остановится. Раньше любой 429 считался дневным, и прогон вставал зря (02.12)
+        if (r.status === 429) {
+          const err = await r.text();
+          if (/PerDay/i.test(err)) {
+            opts.dead = opts.dead || new Set(); opts.dead.add(opts.keyIndex);
+            const next = opts.keys.findIndex((k, i) => !opts.dead.has(i));
+            if (next < 0) return { status: 429, ok: false, text: async () => err };
+            opts.keyIndex = next; continue;
+          }
+          if (attempt >= 8) return { status: 429, ok: false, text: async () => err };
+          const delay = Number((err.match(/"retryDelay":\s*"(\d+)/) || [])[1] || 20);
+          if (opts.keys.length > 1) opts.keyIndex = (opts.keyIndex + 1) % opts.keys.length;
+          while (opts.dead && opts.dead.has(opts.keyIndex)) opts.keyIndex = (opts.keyIndex + 1) % opts.keys.length;
+          await new Promise((ok) => setTimeout(ok, Math.min(60, delay + 1) * 1000)); continue;
         }
         // 503 «high demand» у Gemini — как в панели: ещё две попытки через 5 и 10 с, потом запасная модель (ниже)
         if (r.status === 503) {
@@ -127,6 +147,22 @@ async function ask(item, book, resolutions, opts) {
       await new Promise((ok) => setTimeout(ok, 2000 * 2 ** attempt));
     }
   };
+  // «глаза»: отдельный запрос только с фото — опись, параллельно основному (как в панели; EVAL_INV=0 — без него)
+  const invAsk = (async () => {
+    if (!opts.inv || !photos.length) return [];
+    const invBody = { model: body.model, temperature: 0, max_tokens: 4000, response_format: { type: 'json_object' },
+                      messages: [{ role: 'system', content: C.INV_PROMPT }, { role: 'user', content: invContent }] };
+    try {
+      let r = await post(invBody);
+      if (r.status === 503 && opts.provider === 'gemini') {
+        invBody.model = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'].find((m) => m !== invBody.model);
+        r = await post(invBody);
+      }
+      if (!r.ok) { console.error(`#${item.id}: опись не получена (${r.status})`); return []; }
+      const d = await r.json();
+      return C.parseInventory((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || '');
+    } catch (e) { console.error(`#${item.id}: опись не получена (${e.message})`); return []; }
+  })();
   let res = await post();
   if (res.status === 400 && body.reasoning) { delete body.reasoning; res = await post(); }
   let spare = '';
@@ -154,7 +190,9 @@ async function ask(item, book, resolutions, opts) {
     }
   }
   const labels = photos.map((p) => p.label);
-  let parsed = parsedOf(reply);
+  const inv = await invAsk;
+  const withInv = (p) => (p ? { ...p, photos: C.mergeInventory(p.photos, inv) } : p);
+  let parsed = withInv(parsedOf(reply));
   let final = parsed ? C.finalize(parsed, item.card, book, resolutions, facts, labels) : null;
   // второе мнение (EVAL_STRONG, как в панели): основная модель сомневается по фото, ответила «смотрите сами» не по
   // видео или не ответила — тот же запрос сильной модели, её решение (после скрипта) — итоговое
@@ -167,7 +205,7 @@ async function ask(item, book, resolutions, opts) {
       const r2 = await post();
       if (r2.ok) {
         const d2 = await r2.json(); count(d2);
-        const p2 = parsedOf(readOf(d2));
+        const p2 = withInv(parsedOf(readOf(d2)));
         if (p2) { parsed = p2; final = C.finalize(p2, item.card, book, resolutions, facts, labels); strong = opts.strong; }
       } else {
         strong = `${opts.strong} не ответила (${r2.status})`;
@@ -177,7 +215,7 @@ async function ask(item, book, resolutions, opts) {
   }
   // не ответил никто — только находки скрипта, с пометкой (молча «всё принять» не бывает)
   const scriptOnly = !final;
-  if (!final) final = C.finalize({ list: [], photos: [] }, item.card, book, resolutions, facts, labels);
+  if (!final) final = C.finalize({ list: [], photos: inv }, item.card, book, resolutions, facts, labels);
   return { verdicts: final, spare, strong, why, scriptOnly, cost: usage.cost, tokens: usage.tokens };
 }
 
@@ -191,7 +229,8 @@ async function main() {
     keys: (provider === 'gemini' ? [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_2, process.env.GEMINI_API_KEY_3]
       : [process.env.OPENROUTER_API_KEY]).filter(Boolean),
     keyIndex: 0,
-    strong: process.env.EVAL_STRONG || '',     // сильная модель для второго мнения (gemini-3.8-flash)
+    strong: process.env.EVAL_STRONG || '',
+    inv: process.env.EVAL_INV !== '0',         // отдельный запрос-опись фото (как в панели)     // сильная модель для второго мнения (gemini-3.8-flash)
     url: process.env.EVAL_API_URL || (provider === 'gemini'
       ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
       : 'https://openrouter.ai/api/v1/chat/completions'),
@@ -235,6 +274,17 @@ async function main() {
       }
       for (const ph of r.verdicts.photos || []) {   // опись фото — что модель увидела
         console.log(`      ФОТО ${ph.n}: «${String(ph.text).slice(0, 60)}» / ${String(ph.seen).slice(0, 120)}`);
+      }
+    }
+  }
+  // «смотрите сами» не по видео и не по рич-контенту засчитывается как «не отклонил», но решать всё равно человеку —
+  // сколько таких карточек, показывается отдельно
+  const unsure = rows.filter((r) => r.verdicts && r.verdicts.list.some((v) => v.decision === 'смотрите сами' && !/видео|рич/i.test(v.attribute)));
+  if (unsure.length) {
+    console.log(`\n«Смотрите сами» (не видео и не рич-контент) — в ${unsure.length} карточках:`);
+    for (const r of unsure) {
+      for (const v of r.verdicts.list.filter((x) => x.decision === 'смотрите сами' && !/видео|рич/i.test(x.attribute))) {
+        console.log(`  #${r.item.id} ${v.attribute}: ${String(v.reason).slice(0, 200)}`);
       }
     }
   }
