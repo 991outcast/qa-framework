@@ -448,6 +448,9 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
         "  sectionLine: fin(byId(1), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Книги в ассортименте, если это указано в карточке товара/медиа атрибутах', reason: 'x' }]).list.find((v) => v.attribute === 'Общие недочеты').resolution,",
         # «кряк» — взломанная программа, а не «утка крякала» в аннотации книги
         "  piracy: ['Windows 11 с кряком', 'Утка крякала с датским акцентом'].map((n) => C.scanCard({ name: n, category: 'Прочее', group: 'Прочее', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /пиратство/.test(f.evidence)).length),",
+        # русские окончания (\w в JS их не понимает): «якорцы стелющиеся», «ртутный термометр»; растение — и в «Составе»
+        "  plants: [['Якорцы стелющиеся 60 капсул', ''], ['Комплекс для мужчин', 'экстракт якорцев стелющихся'], ['Комплекс для мужчин', 'экстракт женьшеня, маки перуанской']].map(([n, sost]) => C.scanCard({ name: n, category: 'Витамины', group: 'Аптека', badges: [], attributes: [{ title: 'Состав', checkable: false, value: sost, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /растения/.test(f.evidence)).length),",
+        "  mercury: C.scanCard({ name: 'Ртутный термометр медицинский', category: 'Термометр', group: 'Аптека', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /Ртутные/.test(f.evidence)).length,",
         "  brandWord: C.scanCard({ ...byId(1).card, name: 'Шампунь Альтерна', attributes: [{ title: 'Бренд', checkable: true, value: 'Нет бренда', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /бренд/i.test(f.resolution)).length,",
         "  remap: score(byId(5), fin(byId(5), [{ attribute: 'Аннотация', decision: 'отклонить', resolution: 'В аннотации указаны ключевые слова', reason: 'контакты в тексте' }])).ok,",
         "  exception: score(byId(40), fin(byId(40), [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Товар нельзя продавать на Ozon', reason: 'электрошок', section: '«Товар нельзя продавать на Ozon». Электрошокеры' }])).ok,",
@@ -468,6 +471,7 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
     assert out["shocker"] == ["Товар нельзя продавать на Ozon"] and out["trapsClean"] == []
     assert out["brandWrap"] == 0 and out["brandWord"] == 1
     assert out["piracy"] == [1, 0]
+    assert out["plants"] == [1, 1, 0] and out["mercury"] == 1
     assert out["origText"] == [1, 0, 0]
     assert out["inoBook"] == [True] and out["inoMention"] == [False] and out["inoJelly"] == 0
     assert out["sectionLine"] == "Товар нельзя продавать на Ozon"
