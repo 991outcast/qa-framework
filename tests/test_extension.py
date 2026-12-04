@@ -450,6 +450,8 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
         "  piracy: ['Windows 11 с кряком', 'Утка крякала с датским акцентом'].map((n) => C.scanCard({ name: n, category: 'Прочее', group: 'Прочее', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /пиратство/.test(f.evidence)).length),",
         # русские окончания (\w в JS их не понимает): «якорцы стелющиеся», «ртутный термометр»; растение — и в «Составе»
         "  plants: [['Якорцы стелющиеся 60 капсул', ''], ['Комплекс для мужчин', 'экстракт якорцев стелющихся'], ['Комплекс для мужчин', 'экстракт женьшеня, маки перуанской']].map(([n, sost]) => C.scanCard({ name: n, category: 'Витамины', group: 'Аптека', badges: [], attributes: [{ title: 'Состав', checkable: false, value: sost, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /растения/.test(f.evidence)).length),",
+        # растения из раздела «Наркотические средства» в «Составе» (эфедра, голубой лотос, кратом); гриб ежовик — исключение
+        "  narco: ['экстракт эфедры, кофеин', 'голубой лотос (Nymphaea caerulea)', 'экстракт ежовика (Hericium erinaceus), гинкго'].map((sost) => C.scanCard({ name: 'БАД для тонуса', category: 'БАДы', group: 'Аптека', badges: [], attributes: [{ title: 'Состав', checkable: false, value: sost, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /Наркотические/.test(f.evidence)).length),",
         "  mercury: C.scanCard({ name: 'Ртутный термометр медицинский', category: 'Термометр', group: 'Аптека', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /Ртутные/.test(f.evidence)).length,",
         "  brandWord: C.scanCard({ ...byId(1).card, name: 'Шампунь Альтерна', attributes: [{ title: 'Бренд', checkable: true, value: 'Нет бренда', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /бренд/i.test(f.resolution)).length,",
         "  remap: score(byId(5), fin(byId(5), [{ attribute: 'Аннотация', decision: 'отклонить', resolution: 'В аннотации указаны ключевые слова', reason: 'контакты в тексте' }])).ok,",
@@ -471,7 +473,7 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
     assert out["shocker"] == ["Товар нельзя продавать на Ozon"] and out["trapsClean"] == []
     assert out["brandWrap"] == 0 and out["brandWord"] == 1
     assert out["piracy"] == [1, 0]
-    assert out["plants"] == [1, 1, 0] and out["mercury"] == 1
+    assert out["plants"] == [1, 1, 0] and out["mercury"] == 1 and out["narco"] == [1, 1, 0]
     assert out["origText"] == [1, 0, 0]
     assert out["inoBook"] == [True] and out["inoMention"] == [False] and out["inoJelly"] == 0
     assert out["sectionLine"] == "Товар нельзя продавать на Ozon"
