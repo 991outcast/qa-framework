@@ -279,11 +279,14 @@ async function main() {
   }
   // «смотрите сами» не по видео и не по рич-контенту засчитывается как «не отклонил», но решать всё равно человеку —
   // сколько таких карточек, показывается отдельно
-  const unsure = rows.filter((r) => r.verdicts && r.verdicts.list.some((v) => v.decision === 'смотрите сами' && !/видео|рич/i.test(v.attribute)));
+  // не считаются: видео, рич-контент (его надо открыть и пролистать) и атрибуты «не проверяется»
+  const realUnsure = (r, v) => v.decision === 'смотрите сами' && !/видео|рич|rich/i.test(v.attribute)
+    && (r.item.card.attributes.find((a) => a.title.toLowerCase() === String(v.attribute).toLowerCase()) || { checkable: true }).checkable;
+  const unsure = rows.filter((r) => r.verdicts && r.verdicts.list.some((v) => realUnsure(r, v)));
   if (unsure.length) {
     console.log(`\n«Смотрите сами» (не видео и не рич-контент) — в ${unsure.length} карточках:`);
     for (const r of unsure) {
-      for (const v of r.verdicts.list.filter((x) => x.decision === 'смотрите сами' && !/видео|рич/i.test(x.attribute))) {
+      for (const v of r.verdicts.list.filter((x) => realUnsure(r, x))) {
         console.log(`  #${r.item.id} ${v.attribute}: ${String(v.reason).slice(0, 200)}`);
       }
     }

@@ -646,6 +646,13 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
         "out.quotedSeen = C.photoFacts([{ n: 2, text: 'kala milk', seen: 'мыло; внизу текст акции «Отзыв с фото — вернём 150 ₽»' }], L, card).map((f) => f.enforce);",
         "out.translated = C.photoFacts([{ n: 2, text: '正品保证 подлинный товар', seen: 'рюкзак' }], L, card).map((f) => f.enforce);",
         "out.central = C.photoFacts([{ n: 1, text: 'Тактический рюкзак, много отделений, влагостойкий, 20 литров 大容量背包', seen: 'рюкзак, по центру крупные иероглифы', hieroglyphs: 'крупные' }], L, card).map((f) => f.enforce);",
+        # «кровать», «охрана» — не кровь и не рана; «с раной», «в крови» — подсказка
+        "out.blood = ['картина в интерьере над кроватью', 'охрана у входа', 'колено с раной', 'пятка в крови'].map((x) => C.photoFacts([{ n: 2, text: '', seen: x }], L, card).length);",
+        # опись выдуманного фото (у карточки фото нет) не снимает отказ: противоречие названия и аннотации остаётся
+        "out.phantom = C.finalize({ list: [{ attribute: 'Общие недочеты', decision: 'отклонить', resolution: 'Информация в карточке товара противоречит друг другу', reason: 'в названии чёрная, в аннотации красная, на главном фото зелёная' }], photos: [{ n: 1, text: '', seen: 'куртка' }] }, card, null, new Map(), [], []).list[0].decision;",
+        # курительная трубка на принте пледа — табак (и на доп. фото с тем же пледом); телефонная трубка — нет
+        "const plaid = { ...card, name: 'Плед с принтом собаки' };",
+        "out.pipe = ['плед с принтом: собака с трубкой во рту', 'телефонная трубка на столе'].map((x) => C.photoFacts([{ n: 1, text: '', seen: x }, { n: 2, text: '', seen: 'плед на кровати' }], ['«Изображение»', '«Изображения»'], plaid).map((f) => f.attribute));",
         "out.twice = C.photoFacts([{ n: 2, text: 'shop ryukzaki-opt.ru | shop ryukzaki-opt.ru', seen: '' }], L, card).map((f) => f.enforce);",
         # отклонение модели по фото подтверждает её цитата в описи названного фото; цитаты в описи нет — «смотрите сами»
         "const inv2 = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'Акция: двое по цене одного', seen: 'рюкзак' }];",
@@ -676,6 +683,9 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["merged"] == [[2, "Рюкзак городской | t.me/ryukzaki", "да"], [3, "", ""]]
     assert out["mergedFacts"] == [honest]
     assert out["docs"] == [1, 0]
+    assert out["pipe"] == [["Изображение", "Изображения"], []]
+    assert out["phantom"] == "отклонить"
+    assert out["blood"] == [0, 0, 1, 1]
     assert out["quotedSeen"] == [True] and out["translated"] == [False] and out["central"] == [True]
     assert out["depicted"] == ["Изображение", "Изображения"] and out["background"] == ["Изображение"]
     assert out["wordsBack"] == "отклонить" and out["cjkBack"] == "отклонить"
