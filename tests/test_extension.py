@@ -657,6 +657,8 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
         # курительная трубка на принте пледа — табак (и на доп. фото с тем же пледом); телефонная трубка — нет
         "const plaid = { ...card, name: 'Плед с принтом собаки' };",
         "out.pipe = ['плед с принтом: собака с трубкой во рту', 'телефонная трубка на столе'].map((x) => C.photoFacts([{ n: 1, text: '', seen: x }, { n: 2, text: '', seen: 'плед на кровати' }], ['«Изображение»', '«Изображения»'], plaid).map((f) => f.attribute));",
+        # вино на фото — алкоголь (штопор с бутылкой вина); виноград и «винтажный» — нет
+        "out.wine = ['штопор рядом с бутылкой вина', 'бокал с красным вином', 'виноград на столе', 'винтажный стол'].map((x) => C.photoFacts([{ n: 2, text: '', seen: x }], L, card).length);",
         "out.twice = C.photoFacts([{ n: 2, text: 'shop ryukzaki-opt.ru | shop ryukzaki-opt.ru', seen: '' }], L, card).map((f) => f.enforce);",
         # отклонение модели по фото подтверждает её цитата в описи названного фото; цитаты в описи нет — «смотрите сами»
         "const inv2 = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'Акция: двое по цене одного', seen: 'рюкзак' }];",
@@ -687,6 +689,7 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["merged"] == [[2, "Рюкзак городской | t.me/ryukzaki", "да"], [3, "", ""]]
     assert out["mergedFacts"] == [honest]
     assert out["docs"] == [1, 0]
+    assert out["wine"] == [1, 1, 0, 0]
     assert out["pipe"] == [["Изображение", "Изображения"], []]
     assert out["phantom"] == "отклонить"
     assert out["blood"] == [0, 0, 1, 1]
