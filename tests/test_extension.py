@@ -669,6 +669,9 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
         "out.raffle = ['можно разыгрывать сюжеты и сцены', 'Разыгрываем призы среди покупателей'].map((t) => C.photoFacts([{ n: 2, text: t, seen: '' }], L, card).length);",
         "out.certContacts = C.photoFacts([{ n: 2, text: '8(499)-159-98-41 shop@yandex.ru', seen: 'сертификат соответствия' }], L, card).map((f) => f.enforce);",
         "out.colorNoName = C.photoFacts([{ n: 1, text: '', seen: 'комплект', related: 'да', nameMatch: 'нет: на плашке «Элегантный чёрный», а комплект бежевого цвета' }], L, card).map((f) => f.enforce);",
+        # проценты состава — не скидка; «Dietary Supplement» на этикетке при категории не «БАДы»/«Витамины» — ограниченная категория
+        "out.compPct = ['20% — 80%', 'Скидка в уголке −25%'].map((t) => C.photoFacts([{ n: 2, text: t, seen: '' }], L, card).length);",
+        "out.badLabel = ['Профилактическое средство', 'Витамины'].map((cat) => C.photoFacts([{ n: 2, text: 'Dietary Supplement 100 capsules', seen: 'банка' }], L, { ...card, category: cat }).filter((f) => /ограниченной/.test(f.resolution)).length);",
         "out.twice = C.photoFacts([{ n: 2, text: 'shop ryukzaki-opt.ru | shop ryukzaki-opt.ru', seen: '' }], L, card).map((f) => f.enforce);",
         # отклонение модели по фото подтверждает её цитата в описи названного фото; цитаты в описи нет — «смотрите сами»
         "const inv2 = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'Акция: двое по цене одного', seen: 'рюкзак' }];",
@@ -699,6 +702,7 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["merged"] == [[2, "Рюкзак городской | t.me/ryukzaki", "да"], [3, "", ""]]
     assert out["mergedFacts"] == [honest]
     assert out["docs"] == [1, 0]
+    assert out["compPct"] == [0, 1] and out["badLabel"] == [1, 0]
     assert out["raffle"] == [0, 1] and out["certContacts"] == [False] and out["colorNoName"] == [False]
     assert out["contrast"] == [1, 0, 0]
     assert out["wine"] == [1, 1, 0, 0]
