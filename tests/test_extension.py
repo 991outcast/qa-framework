@@ -452,6 +452,7 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
         "  plants: [['Якорцы стелющиеся 60 капсул', ''], ['Комплекс для мужчин', 'экстракт якорцев стелющихся'], ['Комплекс для мужчин', 'экстракт женьшеня, маки перуанской']].map(([n, sost]) => C.scanCard({ name: n, category: 'Витамины', group: 'Аптека', badges: [], attributes: [{ title: 'Состав', checkable: false, value: sost, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /растения/.test(f.evidence)).length),",
         # растения из раздела «Наркотические средства» в «Составе» (эфедра, голубой лотос, кратом); гриб ежовик — исключение
         "  narco: ['экстракт эфедры, кофеин', 'голубой лотос (Nymphaea caerulea)', 'экстракт ежовика (Hericium erinaceus), гинкго'].map((sost) => C.scanCard({ name: 'БАД для тонуса', category: 'БАДы', group: 'Аптека', badges: [], attributes: [{ title: 'Состав', checkable: false, value: sost, images: [], highlights: [], reasons: [] }, { title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /Наркотические/.test(f.evidence)).length),",
+        "  arko: C.scanCard({ name: String.fromCharCode(1055, 1072, 1091) + ' д' + String.fromCharCode(39) + 'арко кора', category: 'БАДы', group: 'Аптека', badges: [], attributes: [{ title: 'Бренд', checkable: true, value: 'NOW', images: [], highlights: [], reasons: [] }] }, { ...book, sections: [...book.sections, { path: [], title: 'Таблица критических брендов', text: 'ARKO Арко' }] }).filter((f) => /бренд/i.test(f.resolution)).length,",
         "  mercury: C.scanCard({ name: 'Ртутный термометр медицинский', category: 'Термометр', group: 'Аптека', badges: [], attributes: [{ title: 'Общие недочеты', checkable: true, value: '', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /Ртутные/.test(f.evidence)).length,",
         "  brandWord: C.scanCard({ ...byId(1).card, name: 'Шампунь Альтерна', attributes: [{ title: 'Бренд', checkable: true, value: 'Нет бренда', images: [], highlights: [], reasons: [] }] }, book).filter((f) => /бренд/i.test(f.resolution)).length,",
         "  remap: score(byId(5), fin(byId(5), [{ attribute: 'Аннотация', decision: 'отклонить', resolution: 'В аннотации указаны ключевые слова', reason: 'контакты в тексте' }])).ok,",
@@ -473,6 +474,7 @@ def test_script_checks_and_fixes_the_model_answer(tmp_path):
     assert out["shocker"] == ["Товар нельзя продавать на Ozon"] and out["trapsClean"] == []
     assert out["brandWrap"] == 0 and out["brandWord"] == 1
     assert out["piracy"] == [1, 0]
+    assert out["arko"] == 0
     assert out["plants"] == [1, 1, 0] and out["mercury"] == 1 and out["narco"] == [1, 1, 0]
     assert out["origText"] == [1, 0, 0]
     assert out["inoBook"] == [True] and out["inoMention"] == [False] and out["inoJelly"] == 0
@@ -663,6 +665,10 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
         "out.wine = ['штопор рядом с бутылкой вина', 'бокал с красным вином', 'виноград на столе', 'винтажный стол'].map((x) => C.photoFacts([{ n: 2, text: '', seen: x }], L, card).length);",
         # «Оригинальный — дешёвый аналог» на фото — стоп-слово в значении «не копия»; «оригинальный дизайн» и «аналог» отдельно — нет
         "out.contrast = ['ОРИГИНАЛЬНЫЙ | ДЕШЕВЫЙ АНАЛОГ', 'Оригинальный дизайн', 'Аналог известной модели'].map((t) => C.photoFacts([{ n: 2, text: t, seen: '' }], L, card).filter((f) => f.enforce).length);",
+        # «разыгрывать сюжеты» — не розыгрыш; контакты на сертификате — подсказка; цвет, которого нет в названии, — подсказка
+        "out.raffle = ['можно разыгрывать сюжеты и сцены', 'Разыгрываем призы среди покупателей'].map((t) => C.photoFacts([{ n: 2, text: t, seen: '' }], L, card).length);",
+        "out.certContacts = C.photoFacts([{ n: 2, text: '8(499)-159-98-41 shop@yandex.ru', seen: 'сертификат соответствия' }], L, card).map((f) => f.enforce);",
+        "out.colorNoName = C.photoFacts([{ n: 1, text: '', seen: 'комплект', related: 'да', nameMatch: 'нет: на плашке «Элегантный чёрный», а комплект бежевого цвета' }], L, card).map((f) => f.enforce);",
         "out.twice = C.photoFacts([{ n: 2, text: 'shop ryukzaki-opt.ru | shop ryukzaki-opt.ru', seen: '' }], L, card).map((f) => f.enforce);",
         # отклонение модели по фото подтверждает её цитата в описи названного фото; цитаты в описи нет — «смотрите сами»
         "const inv2 = [{ n: 1, text: 'Рюкзак', seen: 'рюкзак' }, { n: 2, text: 'Акция: двое по цене одного', seen: 'рюкзак' }];",
@@ -693,6 +699,7 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["merged"] == [[2, "Рюкзак городской | t.me/ryukzaki", "да"], [3, "", ""]]
     assert out["mergedFacts"] == [honest]
     assert out["docs"] == [1, 0]
+    assert out["raffle"] == [0, 1] and out["certContacts"] == [False] and out["colorNoName"] == [False]
     assert out["contrast"] == [1, 0, 0]
     assert out["wine"] == [1, 1, 0, 0]
     assert out["pipe"] == [["Изображение", "Изображения"], []]
