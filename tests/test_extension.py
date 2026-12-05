@@ -713,7 +713,7 @@ def test_photo_inventory_becomes_exact_findings(tmp_path):
     assert out["depicted"] == ["Изображение", "Изображения"] and out["background"] == ["Изображение"]
     assert out["wordsBack"] == "отклонить" and out["cjkBack"] == "отклонить"
     assert out["badgeQuoted"] == 1 and out["missing"] == [[False], [True]]
-    assert out["platform"] == [[True], [False], []]
+    assert out["platform"] == [[False], [False], []]   # эталон Ozon: «в видео формате на RUTUBE» — не нарушение
     assert out["price"] == [1, 1, 1, 1, 0, 0] and out["twice"] == [True]
     assert out["points"] == "принять"      # баллы за отзыв — исключение раздела
     assert out["grounded"] == ["отклонить", "смотрите сами", "отклонить"]
